@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -14,6 +15,7 @@ logger = logging.getLogger("uvicorn.error")
 class ClassificationItem:
     comment: str
     future: asyncio.Future
+    enqueued_at: float
 
 
 class ClassificationBatcher:
@@ -24,6 +26,7 @@ class ClassificationBatcher:
         window_ms: int | None = None,
         max_batch_size: int | None = None,
         max_queue_size: int | None = None,
+        metrics=None,
     ) -> None:
         self.window_ms = int(os.getenv("BATCH_WINDOW_MS", "200")) if window_ms is None else window_ms
         self.max_batch_size = int(os.getenv("MAX_BATCH_SIZE", "8")) if max_batch_size is None else max_batch_size
@@ -33,6 +36,9 @@ class ClassificationBatcher:
         self.queue: asyncio.Queue[ClassificationItem] = asyncio.Queue(maxsize=queue_size)
         self._classify_batch = classify_batch
         self._worker: asyncio.Task | None = None
+        self.metrics = metrics
+        if self.metrics is not None:
+            self.metrics.queue_size.set_function(self.queue.qsize)
 
     def start(self) -> None:
         if self._worker is None:
@@ -55,7 +61,7 @@ class ClassificationBatcher:
         self.start()
         future = asyncio.get_running_loop().create_future()
         # A full queue is reported to the HTTP caller instead of growing indefinitely.
-        self.queue.put_nowait(ClassificationItem(comment, future))
+        self.queue.put_nowait(ClassificationItem(comment, future, time.perf_counter()))
         return await future
 
     async def _run(self) -> None:
@@ -73,9 +79,20 @@ class ClassificationBatcher:
                         break
 
                 logger.info("Classification microbatch: size=%d", len(batch))
-                results = await self._classify_batch([item.comment for item in batch])
+                inference_start = time.perf_counter()
+                if self.metrics is not None:
+                    self.metrics.batch_size.observe(len(batch))
+                    for item in batch:
+                        self.metrics.wait_time.observe(inference_start - item.enqueued_at)
+                try:
+                    results = await self._classify_batch([item.comment for item in batch])
+                finally:
+                    if self.metrics is not None:
+                        self.metrics.inference_duration.observe(time.perf_counter() - inference_start)
                 if len(results) != len(batch):
                     raise ValueError("Classifier returned an unexpected number of results")
+                if self.metrics is not None:
+                    self.metrics.record_success(results)
                 for item, result in zip(batch, results, strict=True):
                     if not item.future.done():
                         item.future.set_result(result)

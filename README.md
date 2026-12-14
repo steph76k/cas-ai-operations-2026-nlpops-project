@@ -61,8 +61,8 @@ docker compose exec api python scripts/client_classify.py
 
 The first classification downloads and loads the model; allow several minutes
 and sufficient memory. Later requests reuse the loaded model and cached files.
-Classification now uses the microbatching described below. Classification metrics
-will be added in the next step. The original generation endpoints remain
+Classification uses microbatching and exports Prometheus metrics as described
+below. The original generation endpoints remain
 available and use their separate `MODEL_ID` setting.
 
 English examples and expected labels are in `scripts/classification_examples.json`.
@@ -119,6 +119,47 @@ Deterministic scheduler tests use a fake classifier without downloading a model:
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+## Project: Step 3 - Prometheus metrics
+
+`GET /metrics` exports these classification metrics in Prometheus text format:
+
+| Metric | Type | Meaning |
+| --- | --- | --- |
+| `comments_classified_total` | Counter | Successfully classified comments |
+| `batches_processed_total` | Counter | Successfully processed microbatches |
+| `batch_size` | Histogram | Number of comments per attempted microbatch |
+| `batch_inference_duration_seconds` | Histogram | Pipeline duration per attempted microbatch; includes model loading on the first call |
+| `batch_wait_time_seconds` | Histogram | Time per comment from enqueueing until inference starts, including queue backlog and collection time |
+| `microbatch_queue_size` | Gauge | Comments currently queued; excludes the batch being collected or processed |
+| `comments_classified_by_label_total{label="..."}` | Counter | Successfully classified comments per predicted category |
+
+Histograms export `_bucket`, `_sum`, and `_count` series. Failed inference attempts
+are included in batch size and timing histograms, but do not increment successful
+comment or batch counters. Metrics reset when the API process restarts.
+
+Start the API and Prometheus, generate requests, then inspect the metrics:
+
+```bash
+docker compose up -d api prometheus
+docker compose exec api python scripts/client_classify_batch.py --n 8
+curl http://localhost:8000/metrics
+```
+
+Prometheus scrapes `api:8000/metrics` every five seconds. At
+<http://localhost:9090/targets>, the `api` target should be `UP`. Query examples:
+
+```promql
+rate(comments_classified_total[1m])
+rate(batch_size_sum[1m]) / rate(batch_size_count[1m])
+histogram_quantile(0.95, sum by (le) (rate(batch_inference_duration_seconds_bucket[5m])))
+microbatch_queue_size
+sum by (label) (rate(comments_classified_by_label_total[5m]))
+```
+
+Allow several scrapes and send repeated requests to see useful rates.
+Metric tests additionally require `prometheus-client` from `base/requirements.txt`;
+without it, local test discovery skips those tests.
 
 Lokales Übungslab für vier Lektionen zu Batch Inference, Token-Streaming
 

@@ -56,8 +56,11 @@ class ClassificationBatcherTests(unittest.IsolatedAsyncioTestCase):
 
         batcher = self.make_batcher(predict, window_ms=0, max_batch_size=1)
         with self.assertLogs("uvicorn.error", level="ERROR"):
-            with self.assertRaisesRegex(RuntimeError, "Inference failed"):
-                await asyncio.wait_for(batcher.submit("Fail"), timeout=2)
+            outcomes = await asyncio.wait_for(
+                asyncio.gather(batcher.submit("Fail"), return_exceptions=True), timeout=2
+            )
+        self.assertIsInstance(outcomes[0], RuntimeError)
+        self.assertEqual(str(outcomes[0]), "Inference failed")
         result = await asyncio.wait_for(batcher.submit("Recover"), timeout=2)
         self.assertEqual(result["comment"], "Recover")
 

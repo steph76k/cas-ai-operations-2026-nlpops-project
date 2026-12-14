@@ -15,11 +15,13 @@ from prometheus_client import (
 from pydantic import BaseModel, Field
 
 from app.batcher import batcher
-from app.classifier import classifier
+from app.classifier import CANDIDATE_LABELS, classifier
 from app.classification_batcher import ClassificationBatcher
+from app.classification_metrics import ClassificationMetrics
 from app.model import model
 
-classification_batcher = ClassificationBatcher(classifier.classify_batch)
+classification_metrics = ClassificationMetrics(CANDIDATE_LABELS)
+classification_batcher = ClassificationBatcher(classifier.classify_batch, metrics=classification_metrics)
 
 
 @asynccontextmanager
