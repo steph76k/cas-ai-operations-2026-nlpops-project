@@ -1,5 +1,26 @@
 # ai-operations-nlp-batch-stream
 
+## Configuration
+
+Local settings are stored in `.env`. For a fresh checkout, create it from the
+versioned template before starting the services:
+
+```bash
+cp .env.example .env
+```
+
+Docker Compose reads `.env` and passes the settings referenced in
+`docker-compose.yml` to the containers. The Compose defaults also work without
+this file. `.env` is ignored by Git; `.env.example` contains the shared defaults.
+Edit `.env` to change the model, CPU settings, batch settings or local Grafana
+login. Batch settings apply to classification and the original generation batcher.
+
+After changing `.env`, recreate the affected services to apply the values:
+
+```bash
+docker compose up -d api grafana
+```
+
 ## Project: Step 1 - English comment classification
 
 `POST /classify` uses the Hugging Face zero-shot classification pipeline with
@@ -40,8 +61,8 @@ docker compose exec api python scripts/client_classify.py
 
 The first classification downloads and loads the model; allow several minutes
 and sufficient memory. Later requests reuse the loaded model and cached files.
-This step classifies requests individually. Microbatching and classification
-metrics will be added in the next steps. The original generation endpoints remain
+Classification now uses the microbatching described below. Classification metrics
+will be added in the next step. The original generation endpoints remain
 available and use their separate `MODEL_ID` setting.
 
 English examples and expected labels are in `scripts/classification_examples.json`.
@@ -55,6 +76,48 @@ Use single quotes around comments containing `!` in Bash:
 
 ```bash
 docker compose exec api python scripts/client_classify.py --comment 'This is outrageous! I am sick of these useless politicians!'
+```
+
+## Project: Step 2 - Classification microbatching
+
+Each `POST /classify` request enters a bounded queue and awaits its own result.
+The worker starts a collection window when it takes the first queued comment.
+It processes the collected comments when either `BATCH_WINDOW_MS` expires
+(default 200 ms) or `MAX_BATCH_SIZE` is reached (default 8).
+The deadline is fixed and is not extended by new comments. While inference is
+running, further requests wait in the queue; the window is not a bound on total
+request latency.
+
+The classifier receives the comments as a list in one pipeline call, with an
+explicit inference `batch_size`. Each HTTP caller receives the result for its
+own comment. A full queue returns HTTP 503. A failed batch reports errors to its
+waiting requests, and the worker continues with subsequent batches.
+
+Recreate the API after changing batch settings or code:
+
+```bash
+docker compose up -d --build api
+docker compose logs -f api
+```
+
+In a second terminal, send three concurrent comments to exercise the window
+trigger, then eight to exercise the size trigger:
+
+```bash
+docker compose exec api python scripts/client_classify_batch.py --n 3
+docker compose exec api python scripts/client_classify_batch.py --n 8
+```
+
+Look for `Classification microbatch: size=3` or `size=8` in the API logs.
+Actual batch composition depends on request arrival times; these commands are
+manual smoke tests. A single sequential client cannot fill a batch because it
+waits for each response before sending another request. The first model load
+can still take several minutes. Batching is not guaranteed to be faster on CPU.
+
+Deterministic scheduler tests use a fake classifier without downloading a model:
+
+```bash
+python3 -m unittest discover -s tests -v
 ```
 
 Lokales Übungslab für vier Lektionen zu Batch Inference, Token-Streaming

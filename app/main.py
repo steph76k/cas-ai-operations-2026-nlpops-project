@@ -1,4 +1,6 @@
+import asyncio
 import time
+from contextlib import asynccontextmanager
 from typing import List
 
 from fastapi import FastAPI, HTTPException, Query
@@ -14,9 +16,22 @@ from pydantic import BaseModel, Field
 
 from app.batcher import batcher
 from app.classifier import classifier
+from app.classification_batcher import ClassificationBatcher
 from app.model import model
 
-app = FastAPI(title="Batch & Stream Inference Lab")
+classification_batcher = ClassificationBatcher(classifier.classify_batch)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    classification_batcher.start()
+    try:
+        yield
+    finally:
+        await classification_batcher.stop()
+
+
+app = FastAPI(title="Batch & Stream Inference Lab", lifespan=lifespan)
 
 LATENCY_BUCKETS = (1, 2, 2.5, 3, 6, 12, 18, 30, 120)
 
@@ -47,7 +62,10 @@ class ClassifyResponse(BaseModel):
 
 @app.post("/classify", response_model=ClassifyResponse)
 async def classify(req: ClassifyRequest):
-    return await classifier.classify(req.comment)
+    try:
+        return await classification_batcher.submit(req.comment)
+    except asyncio.QueueFull:
+        raise HTTPException(status_code=503, detail="Classification queue is full") from None
 
 
 class BatchRequest(BaseModel):

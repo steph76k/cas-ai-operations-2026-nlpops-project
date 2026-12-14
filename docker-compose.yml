@@ -4,16 +4,16 @@ services:
     ports:
       - "8000:8000"
     environment:
-      CLASSIFIER_MODEL_ID: "facebook/bart-large-mnli"
-      MODEL_ID: "HuggingFaceTB/SmolLM2-135M-Instruct"
-      MODEL_DEVICE: "cpu"
-      MODEL_DTYPE: "float32"
-      TORCH_NUM_THREADS: "2"
-      MAX_INPUT_TOKENS: "512"
-      DO_SAMPLE: "false"
-      BATCH_WINDOW_MS: "15"
-      MAX_BATCH_SIZE: "8"
-      MAX_QUEUE_SIZE: "128"
+      CLASSIFIER_MODEL_ID: "${CLASSIFIER_MODEL_ID:-facebook/bart-large-mnli}"
+      MODEL_ID: "${MODEL_ID:-HuggingFaceTB/SmolLM2-135M-Instruct}"
+      MODEL_DEVICE: "${MODEL_DEVICE:-cpu}"
+      MODEL_DTYPE: "${MODEL_DTYPE:-float32}"
+      TORCH_NUM_THREADS: "${TORCH_NUM_THREADS:-2}"
+      MAX_INPUT_TOKENS: "${MAX_INPUT_TOKENS:-512}"
+      DO_SAMPLE: "${DO_SAMPLE:-false}"
+      BATCH_WINDOW_MS: "${BATCH_WINDOW_MS:-200}"
+      MAX_BATCH_SIZE: "${MAX_BATCH_SIZE:-8}"
+      MAX_QUEUE_SIZE: "${MAX_QUEUE_SIZE:-128}"
       HF_HOME: "/models"
       TRANSFORMERS_CACHE: "/models"
       TOKENIZERS_PARALLELISM: "false"
@@ -37,8 +37,8 @@ services:
     ports:
       - "3000:3000"
     environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_SECURITY_ADMIN_USER: "${GF_SECURITY_ADMIN_USER:-admin}"
+      GF_SECURITY_ADMIN_PASSWORD: "${GF_SECURITY_ADMIN_PASSWORD:-admin}"
       GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning
