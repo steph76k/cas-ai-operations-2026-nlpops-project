@@ -51,25 +51,6 @@ comment, so it cannot reliably determine whether a comment is off-topic relative
 to a specific article. `Conspiracy claims` describes a type of claim, not a
 fact-checking result.
 
-### First manual evaluation
-
-The six English examples were submitted to the running `/classify` endpoint.
-Observed results with the current label wording and hypothesis template:
-
-| Expected label | Predicted label | Score |
-| --- | --- | --- |
-| Constructive criticism | Constructive criticism | 0.362 |
-| Agreement or support | Agreement or support | 0.913 |
-| Sarcasm or irony | Agreement or support | 0.466 |
-| Off-topic | Sarcasm or irony | 0.477 |
-| Anger or rant | Anger or rant | 0.461 |
-| Conspiracy claims | Conspiracy claims | 0.597 |
-
-Four of six examples matched the expected labels. This small smoke test confirms
-working inference, not general classification accuracy. Sarcasm was missed, and
-off-topic classification lacks article context. More descriptive label wording
-is a proposed improvement and has not yet been applied or evaluated.
-
 Use single quotes around comments containing `!` in Bash:
 
 ```bash
