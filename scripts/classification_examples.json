@@ -1,0 +1,29 @@
+{
+  "article_topic": "Transport policy",
+  "examples": [
+    {
+      "comment": "The article should include the actual costs and compare alternative solutions.",
+      "expected_label": "Constructive criticism"
+    },
+    {
+      "comment": "I support this proposal because it will make our streets safer.",
+      "expected_label": "Agreement or support"
+    },
+    {
+      "comment": "Wonderful, another delayed train. Public transport is clearly flawless.",
+      "expected_label": "Sarcasm or irony"
+    },
+    {
+      "comment": "Does anyone have a good recipe for chocolate cake?",
+      "expected_label": "Off-topic"
+    },
+    {
+      "comment": "This is outrageous! I am sick of these useless politicians!",
+      "expected_label": "Anger or rant"
+    },
+    {
+      "comment": "A secret group controls every newspaper and tells journalists what to write.",
+      "expected_label": "Conspiracy claims"
+    }
+  ]
+}
