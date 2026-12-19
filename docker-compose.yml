@@ -46,37 +46,43 @@ services:
     depends_on:
       - prometheus
 
-  k6-sync:
+  k6-classifier-single:
     image: grafana/k6:0.54.0
     profiles: ["load"]
     environment:
       BASE_URL: http://api:8000
+      TEST_MODE: single
+      BURST_SIZE: "${MAX_BATCH_SIZE:-8}"
       K6_PROMETHEUS_RW_SERVER_URL: http://prometheus:9090/api/v1/write
-    command: ["run", "-o", "experimental-prometheus-rw", "/scripts/sync.js"]
+    command: ["run", "-o", "experimental-prometheus-rw", "/scripts/classify.js"]
     volumes:
-      - ./k6:/scripts
+      - ./k6:/scripts:ro
     depends_on: [api, prometheus]
 
-  k6-batch:
+  k6-classifier-burst:
     image: grafana/k6:0.54.0
     profiles: ["load"]
     environment:
       BASE_URL: http://api:8000
+      TEST_MODE: burst
+      BURST_SIZE: "${MAX_BATCH_SIZE:-8}"
       K6_PROMETHEUS_RW_SERVER_URL: http://prometheus:9090/api/v1/write
-    command: ["run", "-o", "experimental-prometheus-rw", "/scripts/batch.js"]
+    command: ["run", "-o", "experimental-prometheus-rw", "/scripts/classify.js"]
     volumes:
-      - ./k6:/scripts
+      - ./k6:/scripts:ro
     depends_on: [api, prometheus]
 
-  k6-stream:
+  k6-classifier-load:
     image: grafana/k6:0.54.0
     profiles: ["load"]
     environment:
       BASE_URL: http://api:8000
+      TEST_MODE: load
+      BURST_SIZE: "${MAX_BATCH_SIZE:-8}"
       K6_PROMETHEUS_RW_SERVER_URL: http://prometheus:9090/api/v1/write
-    command: ["run", "-o", "experimental-prometheus-rw", "/scripts/stream.js"]
+    command: ["run", "-o", "experimental-prometheus-rw", "/scripts/classify.js"]
     volumes:
-      - ./k6:/scripts
+      - ./k6:/scripts:ro
     depends_on: [api, prometheus]
 
 volumes:

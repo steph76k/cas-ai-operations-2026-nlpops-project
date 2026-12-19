@@ -234,7 +234,7 @@ Beim ersten Start wird das Modell heruntergeladen und im Docker-Volume `hf-cache
 MODEL_ID=sshleifer/tiny-gpt2 docker compose up --build api prometheus grafana
 ```
 
-Hinweis: Mit CPU sind k6-Lasttests deutlich langsamer. Für Unterrichtsmessungen daher `max_tokens` in den k6-Skripten klein halten oder die VUs reduzieren.
+Hinweis: Die Classifier-Lasttests laufen standardmässig auf der CPU. Die Last schrittweise erhöhen und Queue sowie Antwortzeiten beobachten.
 
 ## Übungen
 
@@ -246,10 +246,68 @@ Starter-Code enthält TODOs. Musterlösungen liegen in `solutions/app/`.
 
 Ergänze `results/*.md` mit Messwerten, Screenshot-Hinweisen und kurzer Trade-off-Begründung.
 
-## Loadtests
+## Loadtests: Classifier
+
+Die bisherigen k6-Tests für Generierung und Streaming wurden durch drei Classifier-Modi in `k6/classify.js` ersetzt. Alle senden einzelne Kommentare an `/classify`; Microbatching übernimmt der API-Service.
 
 ```bash
-docker compose --profile load run --rm k6-sync
-docker compose --profile load run --rm k6-batch
-docker compose --profile load run --rm k6-stream
+docker compose up -d api prometheus grafana
+# Nacheinander ausführen:
+docker compose --profile load run --rm k6-classifier-single
+docker compose --profile load run --rm k6-classifier-burst
+docker compose --profile load run --rm k6-classifier-load
 ```
+
+Jeder Test wärmt zuerst das Modell mit einer geprüften Anfrage auf. `single` sendet fünf Anfragen nacheinander mit einer Sekunde Pause: Bei unbelastetem Service sollte das Batch-Zeitfenster auslösen. `burst` sendet dreimal gleichzeitig so viele Einzelanfragen wie `MAX_BATCH_SIZE` (standardmässig acht). Damit lässt sich das Erreichen der maximalen Batch-Grösse prüfen. Parallelversand allein garantiert keinen vollen Batch: Die tatsächlichen Batchgrössen in den API-Logs und im Histogramm kontrollieren. `load` steigert über drei Minuten von einem auf zwei, vier und acht virtuelle Benutzer; CPU-Laufzeit und Queue bestimmen den tatsächlichen Durchsatz.
+
+Erwartet werden HTTP 200 und gültige Labels/Scores; eine bestimmte Modellvorhersage wird nicht als Lasttest-Kriterium verlangt. Keine pauschale Latenzgrenze: zuerst die CPU-Baseline messen. Die Warmup-Anfrage zählt ebenfalls in den Metriken, einschliesslich k6-Zusammenfassung; für die Beurteilung der warmen Inferenz den späteren Zeitbereich auswählen. Das Histogramm der Inferenzdauer enthält beim ersten Aufruf auch das Modellladen.
+
+Im Dashboard **Classifier Lab** den Lasttest-Zeitraum wählen, gegebenenfalls länger laufen lassen und einen Screenshot mit gefüllten Panels für die Abgabe sichern. Lasttests nicht gleichzeitig ausführen, wenn die beiden Batch-Auslöser getrennt nachgewiesen werden sollen. Die vorhandenen Batcher-Tests ergänzen diesen Funktionsnachweis.
+
+
+### Durchgeführte Tests und Ergebnisse
+
+Die drei k6-Modi wurden am 19. Dezember 2026 nacheinander gegen den lokal laufenden Compose-Stack ausgeführt. Das Dashboard zeigt den gemeinsamen Zehn-Minuten-Zeitraum mit Einzelanfragen, Burst und anschliessender steigender Last. Die folgenden Werte sind gerundete Beobachtungen aus dem Screenshot beziehungsweise der geprüften Single-Test-Zusammenfassung, keine allgemeine Leistungszusage.
+
+![Classifier Lab: Einzelanfragen, Burst bis acht Kommentare pro Batch und steigende Last mit anschliessend geleerter Queue](docs/images/classifier-loadtests.png)
+
+| Test | Ablauf und Zweck | Beobachtetes Ergebnis |
+| --- | --- | --- |
+| Single | Eine Warmup-Anfrage, danach fünf sequenzielle Anfragen; jeweils eine Sekunde Pause nach der Antwort. Prüft den Einzelanfrage-Fall des Batch-Zeitfensters. | Durchschnittliche Batch-Grösse 1. k6: 12 von 12 Checks erfolgreich, sechs HTTP-Anfragen inklusive Warmup, keine HTTP-Fehler. Mittlere HTTP-Antwortzeit ca. 2,16 s, p95 ca. 3,2 s. |
+| Burst | Eine Warmup-Anfrage, danach drei Gruppen zu je acht parallelen Einzelanfragen; zwei Sekunden Pause zwischen den Gruppen. Prüft das Erreichen der maximalen Batch-Grösse. | Die durchschnittliche Batch-Grösse steigt bis 8; die Queue bleibt im gescrapten Verlauf nahe 0. k6: 50 von 50 Checks erfolgreich, 25 HTTP-Anfragen inklusive Warmup, keine HTTP-Fehler; mittlere HTTP-Antwortzeit 4,18 s, p95 4,39 s. Alle drei Burst-Iterationen abgeschlossen, keine unterbrochen. |
+| Steigende Last | Nach Warmup 30 s auf 2, 60 s auf 4, 60 s auf 8 und 30 s zurück auf 0 virtuelle Benutzer. Pro Benutzer folgt die nächste Anfrage erst nach Antwort und 0,2 s Pause. | Durchsatzspitze ca. 1,1 Kommentare/s, durchschnittliche Batch-Grösse bis ca. 3, Queue-Spitze ca. 3 wartende Kommentare. Geschätzte p95-Wartezeit und p95-Batch-Inferenzdauer erreichen knapp 5 s. Nach Lastende fallen Durchsatz und Queue wieder auf 0. k6: 302 von 302 Checks erfolgreich, 151 HTTP-Anfragen inklusive Warmup, keine HTTP-Fehler; mittlere HTTP-Antwortzeit 4,22 s, p95 6,24 s. Alle 150 Last-Iterationen abgeschlossen, keine unterbrochen; Gesamtlaufzeit ca. 3 min 6 s. |
+
+Die drei Minuten des Lastszenarios umfassen die Laststufen. Warmup und gegebenenfalls das Fertigstellen laufender Anfragen kommen hinzu. Die Single-Antwortzeiten enthalten ebenfalls den Warmup-Aufruf und sind HTTP-Gesamtzeiten, nicht reine Modell-Inferenzzeiten.
+
+### Einordnung der Dashboard-Werte
+
+- **Kommentare und Batches pro Sekunde:** Bei Einzelanfragen sind die Raten ähnlich. Bei Microbatching werden mehrere Kommentare mit einem Batch verarbeitet; deshalb liegt die Kommentarrate höher als die Batchrate.
+- **Durchschnittliche Batch-Grösse:** Der Single-Test zeigt 1, der Burst erreicht 8. Beim gestaffelten Lasttest entstehen je nach Ankunftszeit kleinere Batches. Das ist erwartbar: Das Zeitfenster kann schon vor Erreichen des Grössenlimits ablaufen. Diese Lasttests illustrieren beide Fälle; die Scheduler-Tests prüfen die Auslösebedingungen gezielt.
+- **Queue:** Gezählt werden wartende Kommentare in der Queue, ohne den gerade gesammelten oder verarbeiteten Batch. Der Rückgang auf 0 zeigt, dass der sichtbare Rückstau abgearbeitet wurde. Wegen des fünfsekündigen Scrape-Intervalls können kurze Spitzen zwischen Messpunkten fehlen.
+- **Inference und Wartezeit:** Die Inferenzdauer misst die Verarbeitung eines ganzen Batches und enthält beim ersten Modellaufruf auch das Laden des Modells. Die Kommentar-Wartezeit läuft vom Einreihen bis zum Beginn der Inferenz und enthält bei Rückstau mehr als nur das 200-ms-Sammelfenster. p95-Werte werden aus Histogramm-Buckets geschätzt; sie sind keine exakten Einzelmessungen. Gleitende Zeitfenster erklären, warum Latenzkurven nach Lastende noch Werte anzeigen.
+- **Labelverteilung:** Das Panel für den ausgewählten Zeitraum verwendet `increase()`. Prometheus extrapoliert auf die Zeitbereichsgrenzen, weshalb zum Beispiel 32,1 statt einer ganzen Kommentarzahl angezeigt wird. Die Verteilung zeigt Modellvorhersagen, keine geprüfte Klassifikationsqualität. Dass im Screenshot kein Kommentar als „Off-topic“ erkannt wurde, ist kein technischer Testfehler; die Lasttests verlangen gültige Antworten, nicht eine bestimmte Kategorie.
+
+Der Screenshot dokumentiert die laufende Verarbeitung und das Abklingen der Last. Er bestätigt zusammen mit den Tests die Funktionsweise des Labs, ersetzt aber keine Bestimmung des maximalen Durchsatzes oder eine systematische Qualitätsauswertung des Modells. Die k6-Zusammenfassungen aller drei Tests sind nachfolgend als Screenshots gesichert. Alle konfigurierten Checks wurden bestanden. Dies prüft HTTP-Erfolg und die Struktur der Klassifikationsantworten, nicht die fachliche Richtigkeit jeder Kategorie.
+
+
+### k6-Testnachweise
+
+Alle HTTP-Zahlen und Antwortzeiten enthalten den jeweiligen Warmup-Aufruf. Pro Antwort werden zwei Checks ausgeführt; deshalb entspricht die Check-Anzahl dem Doppelten der HTTP-Anfragen.
+
+| Test | HTTP-Anfragen | Erfolgreiche Checks | HTTP-Fehler | HTTP-Dauer Ø | HTTP-Dauer p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Single | 6 | 12 / 12 | 0 / 6 | 2,16 s | 3,20 s |
+| Burst | 25 | 50 / 50 | 0 / 25 | 4,18 s | 4,39 s |
+| Steigende Last | 151 | 302 / 302 | 0 / 151 | 4,22 s | 6,24 s |
+
+**Single-Test:** fünf sequenzielle Testanfragen plus eine Warmup-Anfrage.
+
+![k6 Single: 12 von 12 Checks erfolgreich, keine HTTP-Fehler](docs/images/k6-classifier-single.png)
+
+**Burst-Test:** drei Gruppen mit je acht parallelen HTTP-Anfragen plus eine Warmup-Anfrage. Obwohl k6 nur einen virtuellen Benutzer anzeigt, versendet dieser mit `http.batch()` acht Anfragen parallel.
+
+![k6 Burst: 50 von 50 Checks erfolgreich, keine HTTP-Fehler](docs/images/k6-classifier-burst.png)
+
+**Steigende Last:** 150 abgeschlossene Testiterationen plus eine Warmup-Anfrage, bis zu acht virtuelle Benutzer. Keine Iterationen wurden unterbrochen.
+
+![k6 Last: 302 von 302 Checks erfolgreich, keine HTTP-Fehler](docs/images/k6-classifier-load.png)
