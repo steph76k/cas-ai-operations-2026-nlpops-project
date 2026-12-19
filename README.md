@@ -158,6 +158,14 @@ sum by (label) (rate(comments_classified_by_label_total[5m]))
 ```
 
 Allow several scrapes and send repeated requests to see useful rates.
+The **Classifier Lab** Grafana dashboard is provisioned automatically in the
+**Inference Lab** folder from `grafana/dashboards/classifier_lab.json`.
+Start Grafana with `docker compose up -d grafana` and open
+<http://localhost:3000/d/classifier-lab>. It shows classification throughput,
+queue depth, average and p95 microbatch size, p95 inference and wait times,
+and predicted labels. Inference duration includes the initial model load;
+it does not measure end-to-end HTTP latency.
+
 Metric tests additionally require `prometheus-client` from `base/requirements.txt`;
 without it, local test discovery skips those tests.
 
