@@ -4,6 +4,7 @@ import asyncio
 import os
 import threading
 
+import torch
 from transformers import pipeline
 
 
@@ -19,6 +20,8 @@ CANDIDATE_LABELS = [
 
 class CommentClassifier:
     def __init__(self) -> None:
+        # Keep CPU usage predictable for local inference.
+        torch.set_num_threads(max(1, int(os.getenv("TORCH_NUM_THREADS", "2"))))
         self._pipeline = None
         self._lock = threading.Lock()
 
